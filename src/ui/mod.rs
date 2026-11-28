@@ -41,15 +41,49 @@ pub fn hint(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).color(MUTED).size(13.0));
 }
 
+/// One fixed-height result row. `scroll` brings the row into view (used for keyboard navigation).
+pub fn row(
+    ui: &mut egui::Ui,
+    title: &str,
+    detail: &str,
+    selected: bool,
+    scroll: bool,
+) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::click());
+    if scroll {
+        response.scroll_to_me(Some(egui::Align::Center));
+    }
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    if selected {
+        ui.painter().rect_filled(rect, 8.0, SELECTION);
+    }
+    let painter = ui
+        .painter()
+        .with_clip_rect(rect.shrink2(egui::vec2(0.0, 1.0)));
+    painter.text(
+        rect.left_top() + egui::vec2(12.0, 7.0),
+        egui::Align2::LEFT_TOP,
+        title,
+        egui::FontId::proportional(16.0),
+        TEXT,
+    );
+    painter.text(
+        rect.left_top() + egui::vec2(12.0, 28.0),
+        egui::Align2::LEFT_TOP,
+        detail,
+        egui::FontId::proportional(11.5),
+        MUTED,
+    );
+    response
+}
+
 /// Draws the launcher panel and fills it with `content`.
 pub fn shell(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
     panel().show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         content(ui);
     });
-}
-
-pub fn centered_placeholder(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(ui.available_height() / 2.5);
-    ui.vertical_centered(|ui| hint(ui, text));
 }

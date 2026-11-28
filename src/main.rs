@@ -3,6 +3,8 @@
 
 mod app;
 mod hotkey;
+mod indexer;
+mod search;
 mod tray;
 mod ui;
 

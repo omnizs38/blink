@@ -3,10 +3,17 @@ use std::time::Duration;
 use eframe::egui;
 use tracing::warn;
 
+use crate::indexer::AppEntry;
+use crate::search::{self, Hit};
 use crate::{hotkey, tray, ui};
 
 pub struct Blink {
     query: String,
+    entries: Vec<AppEntry>,
+    hits: Vec<Hit>,
+    selected: usize,
+    scroll_selected: bool,
+    index: search::Index,
     hotkeys: Option<hotkey::Hotkey>,
     tray: Option<tray::Tray>,
     visible: bool,
@@ -45,6 +52,11 @@ impl Blink {
 
         Self {
             query: String::new(),
+            entries: Vec::new(),
+            hits: Vec::new(),
+            selected: 0,
+            scroll_selected: false,
+            index: search::Index::new(Vec::new()),
             hotkeys,
             tray,
             visible: false,
@@ -65,11 +77,28 @@ impl Blink {
     }
 
     fn dismiss(&mut self, ctx: &egui::Context) {
-        tracing::debug!("hiding launcher");
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         self.visible = false;
         self.had_focus = false;
         self.query.clear();
+        self.refresh();
+    }
+
+    fn refresh(&mut self) {
+        self.hits = search::rank(&self.entries, &self.query);
+        self.selected = 0;
+        self.scroll_selected = true;
+        tracing::debug!(hits = self.hits.len(), query = %self.query, "results refreshed");
+    }
+
+    fn execute(&mut self, ctx: &egui::Context) {
+        let Some(hit) = self.hits.get(self.selected) else {
+            return;
+        };
+        match hit.entry.launch() {
+            Ok(()) => self.dismiss(ctx),
+            Err(err) => warn!("failed to launch {}: {err:#}", hit.entry.name),
+        }
     }
 
     /// Centres the fixed-size window on the monitor it currently sits on.
@@ -96,13 +125,6 @@ impl Blink {
                 (monitor.x - ui::WIDTH) / 2.0,
                 (monitor.y - ui::HEIGHT) * 0.3,
             );
-        tracing::debug!(
-            ?monitor,
-            ?outer,
-            ppp = ctx.pixels_per_point(),
-            ?pos,
-            "centering window"
-        );
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
         self.centered = true;
     }
@@ -116,14 +138,51 @@ impl Blink {
             tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
+
+    fn handle_keys(&mut self, ui: &egui::Ui) {
+        let (down, up, tab, enter) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowDown)
+                    || (i.modifiers.ctrl && i.key_pressed(egui::Key::J)),
+                i.key_pressed(egui::Key::ArrowUp)
+                    || (i.modifiers.ctrl && i.key_pressed(egui::Key::K)),
+                i.key_pressed(egui::Key::Tab),
+                i.key_pressed(egui::Key::Enter),
+            )
+        });
+
+        let count = self.hits.len();
+        if count > 0 && down {
+            self.selected = (self.selected + 1) % count;
+            self.scroll_selected = true;
+        }
+        if count > 0 && up {
+            self.selected = (self.selected + count - 1) % count;
+            self.scroll_selected = true;
+        }
+        if tab {
+            if let Some(hit) = self.hits.get(self.selected) {
+                self.query = hit.entry.name.clone();
+                self.focus_input = true;
+                self.refresh();
+            }
+        }
+        if enter && !self.query.trim().is_empty() {
+            self.execute(ui.ctx());
+        }
+    }
 }
 
 impl eframe::App for Blink {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(100));
 
+        if let Some(entries) = self.index.poll() {
+            self.entries = entries;
+            self.refresh();
+        }
+
         if self.hotkeys.as_ref().is_some_and(hotkey::Hotkey::pressed) {
-            tracing::debug!("summon hotkey pressed");
             if self.visible {
                 self.dismiss(ctx);
             } else {
@@ -141,6 +200,17 @@ impl eframe::App for Blink {
         if !self.centered {
             self.center(ui.ctx());
         }
+        self.handle_keys(ui);
+
+        let placeholder = if self.index.loading() {
+            "Indexing applications…"
+        } else if self.entries.is_empty() {
+            "No applications found"
+        } else {
+            "No matches"
+        };
+        let mut clicked = None;
+        let mut edited = false;
 
         ui::shell(ui, |ui| {
             let search = ui::search(ui, &mut self.query);
@@ -148,10 +218,53 @@ impl eframe::App for Blink {
                 search.request_focus();
                 self.focus_input = false;
             }
+            edited = search.changed();
             ui.add_space(6.0);
             ui.separator();
-            ui::centered_placeholder(ui, "Indexing arrives in the next change.");
+
+            let list_height = (ui.available_height() - 28.0).max(60.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), list_height),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if self.hits.is_empty() {
+                                ui.add_space(48.0);
+                                ui.vertical_centered(|ui| ui::hint(ui, placeholder));
+                            }
+                            for (i, hit) in self.hits.iter().enumerate() {
+                                let detail = hit.entry.path.display().to_string();
+                                let response = ui::row(
+                                    ui,
+                                    &hit.entry.name,
+                                    &detail,
+                                    i == self.selected,
+                                    self.scroll_selected && i == self.selected,
+                                );
+                                if response.clicked() {
+                                    clicked = Some(i);
+                                }
+                            }
+                            self.scroll_selected = false;
+                        });
+                },
+            );
+            ui::hint(
+                ui,
+                "↑↓ / Ctrl+J K  navigate    Enter  open    Tab  complete    Esc  hide",
+            );
         });
+
+        if let Some(i) = clicked {
+            self.selected = i;
+            self.execute(ui.ctx());
+            return;
+        }
+        if edited {
+            self.refresh();
+        }
 
         if self.visible {
             match ui.input(|i| i.viewport().focused) {
