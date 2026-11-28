@@ -3,9 +3,12 @@ use std::time::Duration;
 use eframe::egui;
 use tracing::warn;
 
+use crate::action::Action;
 use crate::indexer::AppEntry;
+use crate::plugins::system::SystemCommand;
+use crate::plugins::web::Engines;
 use crate::search::{self, Hit};
-use crate::{hotkey, tray, ui};
+use crate::{hotkey, plugins, tray, ui};
 
 pub struct Blink {
     query: String,
@@ -14,6 +17,7 @@ pub struct Blink {
     selected: usize,
     scroll_selected: bool,
     index: search::Index,
+    engines: Engines,
     hotkeys: Option<hotkey::Hotkey>,
     tray: Option<tray::Tray>,
     visible: bool,
@@ -57,6 +61,7 @@ impl Blink {
             selected: 0,
             scroll_selected: false,
             index: search::Index::new(Vec::new()),
+            engines: Engines::default(),
             hotkeys,
             tray,
             visible: false,
@@ -85,19 +90,44 @@ impl Blink {
     }
 
     fn refresh(&mut self) {
-        self.hits = search::rank(&self.entries, &self.query);
+        let apps = search::rank(&self.entries, &self.query);
+        let mut hits = plugins::hits(&self.query, &self.engines);
+        if apps.is_empty() && hits.is_empty() {
+            hits.extend(plugins::fallback(&self.query, &self.engines));
+        }
+        hits.extend(apps);
+        self.hits = hits;
         self.selected = 0;
         self.scroll_selected = true;
         tracing::debug!(hits = self.hits.len(), query = %self.query, "results refreshed");
     }
 
     fn execute(&mut self, ctx: &egui::Context) {
-        let Some(hit) = self.hits.get(self.selected) else {
+        let Some(hit) = self.hits.get(self.selected).cloned() else {
             return;
         };
-        match hit.entry.launch() {
+        let outcome = match hit.action {
+            Action::App(entry) => entry.launch(),
+            Action::Copy(text) => {
+                ctx.copy_text(text);
+                Ok(())
+            }
+            Action::OpenUrl(url) => {
+                open::that_detached(&url).map_err(|err| anyhow::anyhow!("open {url}: {err}"))
+            }
+            Action::System(SystemCommand::Quit) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            Action::System(SystemCommand::ReloadIndex) => {
+                self.index.reload();
+                Ok(())
+            }
+            Action::System(command) => command.run(),
+        };
+        match outcome {
             Ok(()) => self.dismiss(ctx),
-            Err(err) => warn!("failed to launch {}: {err:#}", hit.entry.name),
+            Err(err) => warn!("failed to run {}: {err:#}", hit.title),
         }
     }
 
@@ -162,7 +192,7 @@ impl Blink {
         }
         if tab {
             if let Some(hit) = self.hits.get(self.selected) {
-                self.query = hit.entry.name.clone();
+                self.query = hit.title.clone();
                 self.focus_input = true;
                 self.refresh();
             }
@@ -235,11 +265,10 @@ impl eframe::App for Blink {
                                 ui.vertical_centered(|ui| ui::hint(ui, placeholder));
                             }
                             for (i, hit) in self.hits.iter().enumerate() {
-                                let detail = hit.entry.path.display().to_string();
                                 let response = ui::row(
                                     ui,
-                                    &hit.entry.name,
-                                    &detail,
+                                    &hit.title,
+                                    &hit.detail,
                                     i == self.selected,
                                     self.scroll_selected && i == self.selected,
                                 );
