@@ -7,28 +7,36 @@ use fuzzy_matcher::FuzzyMatcher;
 use tracing::warn;
 
 use crate::action::Action;
+use crate::config::Frecency;
 use crate::indexer::{self, AppEntry};
 
 pub const MAX_RESULTS: usize = 60;
+/// Points added to the fuzzy score for a maximally frequent and recent entry.
+const FRECENCY_WEIGHT: f64 = 40.0;
 
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub title: String,
     pub detail: String,
-    pub score: i64,
+    pub score: f64,
     pub action: Action,
 }
 
-/// Ranks applications against `query`. An empty query lists everything alphabetically.
-pub fn rank(entries: &[AppEntry], query: &str) -> Vec<Hit> {
+/// Ranks applications against `query`. An empty query lists the most used entries first.
+pub fn rank(entries: &[AppEntry], query: &str, frecency: &Frecency, now: u64) -> Vec<Hit> {
     let query = query.trim();
     if query.is_empty() {
-        return entries
+        let mut hits: Vec<Hit> = entries
             .iter()
-            .take(MAX_RESULTS)
-            .cloned()
-            .map(|entry| hit(entry, 0))
+            .map(|entry| hit(entry.clone(), 0, frecency, now))
             .collect();
+        hits.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        });
+        hits.truncate(MAX_RESULTS);
+        return hits;
     }
 
     let matcher = SkimMatcherV2::default().smart_case();
@@ -36,23 +44,24 @@ pub fn rank(entries: &[AppEntry], query: &str) -> Vec<Hit> {
         .iter()
         .filter_map(|entry| {
             let score = matcher.fuzzy_match(&entry.name, query)?;
-            Some(hit(entry.clone(), score))
+            Some(hit(entry.clone(), score, frecency, now))
         })
         .collect();
     hits.sort_by(|a, b| {
         b.score
-            .cmp(&a.score)
+            .total_cmp(&a.score)
             .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
     hits.truncate(MAX_RESULTS);
     hits
 }
 
-fn hit(entry: AppEntry, score: i64) -> Hit {
+fn hit(entry: AppEntry, fuzzy: i64, frecency: &Frecency, now: u64) -> Hit {
+    let bonus = frecency.score(&entry.id(), now) * FRECENCY_WEIGHT;
     Hit {
         title: entry.name.clone(),
         detail: entry.path.display().to_string(),
-        score,
+        score: fuzzy as f64 + bonus,
         action: Action::App(entry),
     }
 }
@@ -119,10 +128,20 @@ impl Index {
 mod tests {
     use super::*;
 
+    const NOW: u64 = 1_800_000_000;
+
     fn entry(name: &str) -> AppEntry {
         AppEntry {
             name: name.into(),
             path: name.into(),
+            exec: None,
+        }
+    }
+
+    fn entry_at(name: &str, path: &str) -> AppEntry {
+        AppEntry {
+            name: name.into(),
+            path: path.into(),
             exec: None,
         }
     }
@@ -134,7 +153,7 @@ mod tests {
             entry("Google Chrome"),
             entry("Terminal"),
         ];
-        let hits = rank(&entries, "chr");
+        let hits = rank(&entries, "chr", &Frecency::default(), NOW);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].title, "Google Chrome");
     }
@@ -142,21 +161,40 @@ mod tests {
     #[test]
     fn exact_prefix_outranks_scattered_match() {
         let entries = [entry("Arc"), entry("Advanced Combat Environment")];
-        let hits = rank(&entries, "arc");
+        let hits = rank(&entries, "arc", &Frecency::default(), NOW);
         assert_eq!(hits[0].title, "Arc");
     }
 
     #[test]
-    fn empty_query_keeps_index_order() {
+    fn empty_query_keeps_index_order_without_usage() {
         let entries = [entry("Bravo"), entry("Alpha")];
-        let hits = rank(&entries, "   ");
-        assert_eq!(hits[0].title, "Bravo");
+        let hits = rank(&entries, "   ", &Frecency::default(), NOW);
+        assert_eq!(hits[0].title, "Alpha");
         assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn frecency_breaks_fuzzy_ties() {
+        let entries = [entry_at("Tool", "a"), entry_at("Tool", "b")];
+        let mut frecency = Frecency::default();
+        frecency.record("b", NOW);
+        frecency.record("b", NOW);
+        let hits = rank(&entries, "tool", &frecency, NOW);
+        assert_eq!(hits[0].detail, "b");
+    }
+
+    #[test]
+    fn frecency_orders_the_empty_query() {
+        let entries = [entry("Bravo"), entry("Alpha")];
+        let mut frecency = Frecency::default();
+        frecency.record("Bravo", NOW);
+        let hits = rank(&entries, "", &frecency, NOW);
+        assert_eq!(hits[0].title, "Bravo");
     }
 
     #[test]
     fn no_match_returns_nothing() {
         let entries = [entry("Firefox")];
-        assert!(rank(&entries, "zzz").is_empty());
+        assert!(rank(&entries, "zzz", &Frecency::default(), NOW).is_empty());
     }
 }

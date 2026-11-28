@@ -15,8 +15,8 @@ pub fn hits(query: &str, engines: &web::Engines) -> Vec<Hit> {
         let result = calc::format(value);
         hits.push(Hit {
             title: format!("= {result}"),
-            detail: format!("{}  ·  Enter copies the result", query.trim()),
-            score: 0,
+            detail: format!("{}  -  Enter copies the result", query.trim()),
+            score: 0.0,
             action: Action::Copy(result),
         });
     }
@@ -25,7 +25,7 @@ pub fn hits(query: &str, engines: &web::Engines) -> Vec<Hit> {
         hits.push(Hit {
             title: command.label().to_owned(),
             detail: "System command".to_owned(),
-            score: 0,
+            score: 0.0,
             action: Action::System(command),
         });
     }
@@ -34,7 +34,7 @@ pub fn hits(query: &str, engines: &web::Engines) -> Vec<Hit> {
         hits.push(Hit {
             title,
             detail: url.clone(),
-            score: 0,
+            score: 0.0,
             action: Action::OpenUrl(url),
         });
     }
@@ -50,12 +50,9 @@ pub fn fallback(query: &str, engines: &web::Engines) -> Option<Hit> {
     }
     let url = engines.url_for(&engines.default, query)?;
     Some(Hit {
-        title: format!(
-            "Search {} for \u{201c}{query}\u{201d}",
-            engines.label(&engines.default)
-        ),
+        title: format!("Search {} for \"{query}\"", engines.label(&engines.default)),
         detail: url.clone(),
-        score: 0,
+        score: 0.0,
         action: Action::OpenUrl(url),
     })
 }

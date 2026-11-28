@@ -32,6 +32,11 @@ pub struct AppEntry {
 }
 
 impl AppEntry {
+    /// Stable identifier used for frecency tracking.
+    pub fn id(&self) -> String {
+        self.path.to_string_lossy().into_owned()
+    }
+
     pub fn launch(&self) -> Result<()> {
         #[cfg(target_os = "linux")]
         if let Some(exec) = &self.exec {

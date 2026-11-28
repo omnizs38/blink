@@ -5,6 +5,7 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Show,
+    Settings,
     Quit,
 }
 
@@ -12,15 +13,18 @@ pub enum Action {
 pub struct Tray {
     _icon: TrayIcon,
     show: MenuId,
+    settings: MenuId,
     quit: MenuId,
 }
 
 impl Tray {
     pub fn new() -> Result<Self> {
         let show = MenuItem::with_id("show", "Show Blink", true, None);
+        let settings = MenuItem::with_id("settings", "Settings…", true, None);
         let quit = MenuItem::with_id("quit", "Quit", true, None);
         let separator = PredefinedMenuItem::separator();
-        let menu = Menu::with_items(&[&show, &separator, &quit]).context("build tray menu")?;
+        let menu =
+            Menu::with_items(&[&show, &separator, &settings, &quit]).context("build tray menu")?;
 
         let icon = TrayIconBuilder::new()
             .with_tooltip("Blink")
@@ -32,6 +36,7 @@ impl Tray {
         Ok(Self {
             _icon: icon,
             show: show.id().clone(),
+            settings: settings.id().clone(),
             quit: quit.id().clone(),
         })
     }
@@ -41,6 +46,9 @@ impl Tray {
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if event.id == self.show {
                 return Some(Action::Show);
+            }
+            if event.id == self.settings {
+                return Some(Action::Settings);
             }
             if event.id == self.quit {
                 return Some(Action::Quit);

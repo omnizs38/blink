@@ -3,8 +3,10 @@
 use std::collections::BTreeMap;
 
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Engines {
     /// Prefix (first word of the query) to URL template containing `{query}`.
     pub prefixes: BTreeMap<String, String>,
@@ -43,10 +45,7 @@ impl Engines {
             return None;
         }
         let url = self.url_for(prefix, rest)?;
-        Some((
-            format!("Search {} for \u{201c}{rest}\u{201d}", self.label(prefix)),
-            url,
-        ))
+        Some((format!("Search {} for \"{rest}\"", self.label(prefix)), url))
     }
 
     pub fn url_for(&self, prefix: &str, query: &str) -> Option<String> {

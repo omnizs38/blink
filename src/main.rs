@@ -3,6 +3,7 @@
 
 mod action;
 mod app;
+mod config;
 mod hotkey;
 mod indexer;
 mod plugins;
@@ -11,7 +12,10 @@ mod tray;
 mod ui;
 
 use anyhow::Result;
+use tracing::warn;
 use tracing_subscriber::EnvFilter;
+
+use config::Config;
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -20,12 +24,18 @@ fn main() -> Result<()> {
         )
         .init();
 
+    let config = Config::load().unwrap_or_else(|err| {
+        warn!("using default configuration: {err:#}");
+        Config::default()
+    });
+    let style = ui::Style::from_theme(&config.theme);
+
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Blink")
-            .with_inner_size([ui::WIDTH, ui::HEIGHT])
-            .with_min_inner_size([ui::WIDTH, ui::HEIGHT])
-            .with_max_inner_size([ui::WIDTH, ui::HEIGHT])
+            .with_inner_size([style.width, style.height])
+            .with_min_inner_size([style.width, style.height])
+            .with_max_inner_size([style.width, style.height])
             .with_resizable(false)
             .with_decorations(false)
             .with_transparent(true)
@@ -40,7 +50,7 @@ fn main() -> Result<()> {
     eframe::run_native(
         "Blink",
         options,
-        Box::new(|cc| Ok(Box::new(app::Blink::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(app::Blink::new(cc, config)))),
     )
     .map_err(|err| anyhow::anyhow!("failed to run Blink: {err}"))
 }

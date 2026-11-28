@@ -1,13 +1,15 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 use tracing::warn;
 
 use crate::action::Action;
+use crate::config::{Config, Frecency};
 use crate::indexer::AppEntry;
 use crate::plugins::system::SystemCommand;
 use crate::plugins::web::Engines;
 use crate::search::{self, Hit};
+use crate::ui::Style;
 use crate::{hotkey, plugins, tray, ui};
 
 pub struct Blink {
@@ -18,6 +20,8 @@ pub struct Blink {
     scroll_selected: bool,
     index: search::Index,
     engines: Engines,
+    style: Style,
+    frecency: Frecency,
     hotkeys: Option<hotkey::Hotkey>,
     tray: Option<tray::Tray>,
     visible: bool,
@@ -32,10 +36,11 @@ pub struct Blink {
 }
 
 impl Blink {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        ui::install(&cc.egui_ctx);
+    pub fn new(cc: &eframe::CreationContext<'_>, config: Config) -> Self {
+        let style = Style::from_theme(&config.theme);
+        ui::install(&cc.egui_ctx, &style);
 
-        let hotkeys = match hotkey::Hotkey::register(hotkey::DEFAULT) {
+        let hotkeys = match hotkey::Hotkey::register(&config.hotkey) {
             Ok(hotkeys) => Some(hotkeys),
             Err(err) => {
                 warn!("global hotkey unavailable: {err:#}");
@@ -60,8 +65,10 @@ impl Blink {
             hits: Vec::new(),
             selected: 0,
             scroll_selected: false,
-            index: search::Index::new(Vec::new()),
-            engines: Engines::default(),
+            index: search::Index::new(config.paths),
+            engines: config.web,
+            style,
+            frecency: Frecency::load(),
             hotkeys,
             tray,
             visible: false,
@@ -90,7 +97,7 @@ impl Blink {
     }
 
     fn refresh(&mut self) {
-        let apps = search::rank(&self.entries, &self.query);
+        let apps = search::rank(&self.entries, &self.query, &self.frecency, now());
         let mut hits = plugins::hits(&self.query, &self.engines);
         if apps.is_empty() && hits.is_empty() {
             hits.extend(plugins::fallback(&self.query, &self.engines));
@@ -107,7 +114,17 @@ impl Blink {
             return;
         };
         let outcome = match hit.action {
-            Action::App(entry) => entry.launch(),
+            Action::App(entry) => {
+                let id = entry.id();
+                let outcome = entry.launch();
+                if outcome.is_ok() {
+                    self.frecency.record(&id, now());
+                    if let Err(err) = self.frecency.save() {
+                        warn!("cannot save usage: {err:#}");
+                    }
+                }
+                outcome
+            }
             Action::Copy(text) => {
                 ctx.copy_text(text);
                 Ok(())
@@ -152,8 +169,8 @@ impl Blink {
         );
         let pos = origin
             + egui::vec2(
-                (monitor.x - ui::WIDTH) / 2.0,
-                (monitor.y - ui::HEIGHT) * 0.3,
+                (monitor.x - self.style.width) / 2.0,
+                (monitor.y - self.style.height) * 0.3,
             );
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
         self.centered = true;
@@ -165,6 +182,15 @@ impl Blink {
         };
         match action {
             tray::Action::Show => self.summon(ctx),
+            tray::Action::Settings => {
+                let opened = Config::path().and_then(|path| {
+                    open::that_detached(&path)
+                        .map_err(|err| anyhow::anyhow!("open {}: {err}", path.display()))
+                });
+                if let Err(err) = opened {
+                    warn!("cannot open settings: {err:#}");
+                }
+            }
             tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -192,9 +218,12 @@ impl Blink {
         }
         if tab {
             if let Some(hit) = self.hits.get(self.selected) {
-                self.query = hit.title.clone();
-                self.focus_input = true;
-                self.refresh();
+                // Only app names are worth completing; plugin rows are already whole queries.
+                if matches!(hit.action, Action::App(_)) {
+                    self.query = hit.title.clone();
+                    self.focus_input = true;
+                    self.refresh();
+                }
             }
         }
         if enter && !self.query.trim().is_empty() {
@@ -233,7 +262,7 @@ impl eframe::App for Blink {
         self.handle_keys(ui);
 
         let placeholder = if self.index.loading() {
-            "Indexing applications…"
+            "Indexing applications..."
         } else if self.entries.is_empty() {
             "No applications found"
         } else {
@@ -242,8 +271,8 @@ impl eframe::App for Blink {
         let mut clicked = None;
         let mut edited = false;
 
-        ui::shell(ui, |ui| {
-            let search = ui::search(ui, &mut self.query);
+        ui::shell(ui, &self.style, |ui| {
+            let search = ui::search(ui, &self.style, &mut self.query);
             if self.focus_input {
                 search.request_focus();
                 self.focus_input = false;
@@ -262,11 +291,12 @@ impl eframe::App for Blink {
                         .show(ui, |ui| {
                             if self.hits.is_empty() {
                                 ui.add_space(48.0);
-                                ui.vertical_centered(|ui| ui::hint(ui, placeholder));
+                                ui.vertical_centered(|ui| ui::hint(ui, &self.style, placeholder));
                             }
                             for (i, hit) in self.hits.iter().enumerate() {
                                 let response = ui::row(
                                     ui,
+                                    &self.style,
                                     &hit.title,
                                     &hit.detail,
                                     i == self.selected,
@@ -282,7 +312,8 @@ impl eframe::App for Blink {
             );
             ui::hint(
                 ui,
-                "↑↓ / Ctrl+J K  navigate    Enter  open    Tab  complete    Esc  hide",
+                &self.style,
+                "Arrows / Ctrl+J K  navigate    Enter  open    Tab  complete    Esc  hide",
             );
         });
 
@@ -313,4 +344,11 @@ impl eframe::App for Blink {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         egui::Color32::TRANSPARENT.to_normalized_gamma_f32()
     }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
 }
