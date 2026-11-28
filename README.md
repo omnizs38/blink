@@ -14,6 +14,11 @@ Early development. See the pull requests for the roadmap:
 4. Built-in calculator & web search fallbacks
 5. TOML configuration & frecency ranking
 
+## Usage
+
+Blink runs in the background with a tray icon. Press `Alt+Space` anywhere to
+toggle the launcher, `Esc` or click elsewhere to hide it.
+
 ## Development
 
 ```sh
