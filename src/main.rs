@@ -1,5 +1,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+
+#[cfg(not(windows))]
+compile_error!("Blink is a Windows/WinUI 3 application");
 
 mod action;
 mod app;
@@ -8,8 +11,8 @@ mod hotkey;
 mod indexer;
 mod plugins;
 mod search;
-mod tray;
 mod ui;
+mod win32;
 
 use anyhow::Result;
 use tracing::warn;
@@ -28,29 +31,6 @@ fn main() -> Result<()> {
         warn!("using default configuration: {err:#}");
         Config::default()
     });
-    let style = ui::Style::from_theme(&config.theme);
-
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Blink")
-            .with_inner_size([style.width, style.height])
-            .with_min_inner_size([style.width, style.height])
-            .with_max_inner_size([style.width, style.height])
-            .with_resizable(false)
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_always_on_top()
-            .with_taskbar(false)
-            .with_active(false)
-            .with_visible(false),
-        centered: true,
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        "Blink",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::Blink::new(cc, config)))),
-    )
-    .map_err(|err| anyhow::anyhow!("failed to run Blink: {err}"))
+    app::run(config);
+    Ok(())
 }

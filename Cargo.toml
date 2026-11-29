@@ -9,18 +9,10 @@ license = "Apache-2.0"
 [dependencies]
 anyhow = "1"
 directories = "6.0.0"
-eframe = { version = "0.37", default-features = false, features = [
-    "accesskit",
-    "clipboard",
-    "default_fonts",
-    "glow",
-    "links",
-    "wayland",
-    "x11",
-] }
 fuzzy-matcher = "0.3.7"
 global-hotkey = "0.10"
 meval = "0.2.0"
+mitsuami = { version = "2.5.1", default-features = false }
 open = "5.4.5"
 percent-encoding = "2.3.2"
 rayon = "1.12.0"
@@ -28,8 +20,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tray-icon = "0.26"
 walkdir = "2.5.1"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_System_Threading"] }
 
 [profile.release]
 lto = "thin"
@@ -37,7 +29,7 @@ codegen-units = 1
 strip = true
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "warn"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

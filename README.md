@@ -1,23 +1,18 @@
 # Blink
 
-A fast, native, keyboard-first application launcher for Windows, Linux and macOS.
+A fast, native, keyboard-first application launcher for Windows.
 
-Built in Rust with `egui` — no Electron, no web view, no background telemetry.
+Built in Rust on WinUI 3 — no Electron, no web view, no background telemetry.
 
 ## Status
 
-Early development. See the pull requests for the roadmap:
-
-1. Project scaffolding & CI
-2. Global hotkey, system tray & frameless window
-3. OS application indexer & fuzzy search
-4. Built-in calculator & web search fallbacks
-5. TOML configuration & frecency ranking
+Early development, on the `feat/winui3-glass` branch. Blink currently builds
+only on Windows; other platforms fail at compile time.
 
 ## Usage
 
-Blink runs in the background with a tray icon. Press `Alt+Space` anywhere to
-toggle the launcher, `Esc` or click elsewhere to hide it.
+Blink runs in the background. Press `Alt+Space` anywhere to toggle the
+launcher, `Esc` or click elsewhere to hide it.
 
 - Type to fuzzy-search installed applications; `Enter` opens the selected one.
 - `= 24 * 15` evaluates maths and copies the result.
@@ -26,9 +21,7 @@ toggle the launcher, `Esc` or click elsewhere to hide it.
 
 ## Configuration
 
-On first run Blink writes `config.toml` to the OS config directory
-(`%APPDATA%\blink\config` on Windows, `~/.config/blink` on Linux,
-`~/Library/Application Support/blink` on macOS). Tray menu → **Settings** opens it.
+On first run Blink writes `config.toml` to `%APPDATA%\blink\config`.
 
 ```toml
 hotkey = "Alt+Space"
@@ -67,12 +60,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Linux builds need the GUI development headers:
-
-```sh
-sudo apt-get install libgtk-3-dev libxkbcommon-dev libayatana-appindicator3-dev
-```
-
 ## License
 
-Apache-2.0
+Apache-2.0. The bundled Inter font is licensed under the terms in
+`assets/INTER-LICENSE.txt`.

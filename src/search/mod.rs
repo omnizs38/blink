@@ -66,6 +66,18 @@ fn hit(entry: AppEntry, fuzzy: i64, frecency: &Frecency, now: u64) -> Hit {
     }
 }
 
+impl Hit {
+    /// Stable identity for the native list and its selection.
+    pub fn key(&self) -> String {
+        match &self.action {
+            Action::App(entry) => format!("app:{}", entry.id()),
+            Action::Copy(text) => format!("copy:{text}"),
+            Action::OpenUrl(url) => format!("url:{url}"),
+            Action::System(command) => format!("system:{command:?}"),
+        }
+    }
+}
+
 /// Owns the background thread that scans the OS for applications.
 pub struct Index {
     updates: Receiver<Vec<AppEntry>>,

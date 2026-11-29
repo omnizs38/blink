@@ -1,45 +1,53 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eframe::egui;
+use mitsuami::prelude::*;
 use tracing::warn;
 
 use crate::action::Action;
 use crate::config::{Config, Frecency};
+use crate::hotkey;
 use crate::indexer::AppEntry;
 use crate::plugins::system::SystemCommand;
 use crate::plugins::web::Engines;
 use crate::search::{self, Hit};
-use crate::ui::Style;
-use crate::{hotkey, plugins, tray, ui};
+use crate::ui;
 
-pub struct Blink {
-    query: String,
-    entries: Vec<AppEntry>,
-    hits: Vec<Hit>,
-    selected: usize,
-    scroll_selected: bool,
-    index: search::Index,
-    engines: Engines,
-    style: Style,
-    frecency: Frecency,
-    hotkeys: Option<hotkey::Hotkey>,
-    tray: Option<tray::Tray>,
-    visible: bool,
-    /// Whether the window has held focus since it was last shown. Focus loss only hides the
-    /// launcher after this, otherwise a window that never received focus would hide itself.
-    had_focus: bool,
-    focus_input: bool,
-    centered: bool,
-    /// eframe shows the window after the first painted frame even when it is created hidden,
-    /// so hide it again for the first couple of frames.
-    boot_hides: u8,
+#[derive(Clone, Copy)]
+struct ViewModel {
+    query: Signal<String>,
+    hits: Signal<Vec<Hit>>,
+    selected: Signal<Vec<String>>,
+    loading: Signal<bool>,
+    has_entries: Signal<bool>,
 }
 
-impl Blink {
-    pub fn new(cc: &eframe::CreationContext<'_>, config: Config) -> Self {
-        let style = Style::from_theme(&config.theme);
-        ui::install(&cc.egui_ctx, &style);
+enum AsyncActivation {
+    Copy(String),
+    OpenUrl(String),
+}
 
+struct Backend {
+    query: Signal<String>,
+    hits: Signal<Vec<Hit>>,
+    selected: Signal<Vec<String>>,
+    loading: Signal<bool>,
+    has_entries: Signal<bool>,
+    entries: Vec<AppEntry>,
+    engines: Engines,
+    frecency: Frecency,
+    index: search::Index,
+    hotkeys: Option<hotkey::Hotkey>,
+    open: Signal<bool>,
+    window: NodeRef,
+    had_focus: bool,
+    shown_at: Option<Instant>,
+    present_until: Option<Instant>,
+}
+
+impl Backend {
+    fn new(config: Config, open: Signal<bool>, window: NodeRef) -> Self {
         let hotkeys = match hotkey::Hotkey::register(&config.hotkey) {
             Ok(hotkeys) => Some(hotkeys),
             Err(err) => {
@@ -47,308 +55,393 @@ impl Blink {
                 None
             }
         };
-        let tray = match tray::Tray::new() {
-            Ok(tray) => Some(tray),
-            Err(err) => {
-                warn!("system tray unavailable: {err:#}");
-                None
-            }
-        };
-
-        // The window starts hidden; keep `logic` ticking so hotkey and tray events are handled.
-        cc.egui_ctx
-            .request_repaint_after(Duration::from_millis(100));
-
         Self {
-            query: String::new(),
+            query: signal(String::new()),
+            hits: signal(Vec::new()),
+            selected: signal(Vec::new()),
+            loading: signal(true),
+            has_entries: signal(false),
             entries: Vec::new(),
-            hits: Vec::new(),
-            selected: 0,
-            scroll_selected: false,
-            index: search::Index::new(config.paths),
             engines: config.web,
-            style,
             frecency: Frecency::load(),
+            index: search::Index::new(config.paths),
             hotkeys,
-            tray,
-            visible: false,
+            open,
+            window,
             had_focus: false,
-            focus_input: false,
-            centered: false,
-            boot_hides: 2,
+            shown_at: None,
+            present_until: None,
         }
     }
 
-    fn summon(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        self.visible = true;
-        self.had_focus = false;
-        self.focus_input = true;
-        ctx.request_repaint();
-    }
-
-    fn dismiss(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-        self.visible = false;
-        self.had_focus = false;
-        self.query.clear();
-        self.refresh();
+    fn view_model(&self) -> ViewModel {
+        ViewModel {
+            query: self.query,
+            hits: self.hits,
+            selected: self.selected,
+            loading: self.loading,
+            has_entries: self.has_entries,
+        }
     }
 
     fn refresh(&mut self) {
-        let apps = search::rank(&self.entries, &self.query, &self.frecency, now());
-        let mut hits = plugins::hits(&self.query, &self.engines);
+        let query = self.query.get_untracked();
+        let apps = search::rank(&self.entries, &query, &self.frecency, now());
+        let mut hits = crate::plugins::hits(&query, &self.engines);
         if apps.is_empty() && hits.is_empty() {
-            hits.extend(plugins::fallback(&self.query, &self.engines));
+            hits.extend(crate::plugins::fallback(&query, &self.engines));
         }
         hits.extend(apps);
-        self.hits = hits;
-        self.selected = 0;
-        self.scroll_selected = true;
-        tracing::debug!(hits = self.hits.len(), query = %self.query, "results refreshed");
+        tracing::debug!(hits = hits.len(), query = %query, "results refreshed");
+        self.selected.set(Vec::new());
+        self.hits.set(hits);
     }
 
-    fn execute(&mut self, ctx: &egui::Context) {
-        let Some(hit) = self.hits.get(self.selected).cloned() else {
+    fn set_query(&mut self, query: String) {
+        self.query.set(query);
+        self.refresh();
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        let key = self.selected.get_untracked().first()?.clone();
+        self.hits
+            .get_untracked()
+            .iter()
+            .position(|hit| hit.key() == key)
+    }
+
+    fn select_index(&mut self, index: usize) {
+        let key = self.hits.get_untracked().get(index).map(Hit::key);
+        self.selected.set(key.into_iter().collect());
+    }
+
+    fn move_selection(&mut self, delta: usize) {
+        let count = self.hits.get_untracked().len();
+        if count == 0 {
+            return;
+        }
+        let current = self.selected_index().unwrap_or(0);
+        self.select_index((current + delta) % count);
+    }
+
+    fn move_up(&mut self) {
+        let count = self.hits.get_untracked().len();
+        if count > 0 {
+            let current = self.selected_index().unwrap_or(0);
+            self.select_index((current + count - 1) % count);
+        }
+    }
+
+    fn autocomplete(&mut self) {
+        let Some(index) = self.selected_index() else {
             return;
         };
-        let outcome = match hit.action {
+        let Some(hit) = self.hits.get_untracked().get(index).cloned() else {
+            return;
+        };
+        if matches!(hit.action, Action::App(_)) {
+            self.query.set(hit.title);
+            self.refresh();
+        }
+    }
+
+    fn show(&mut self) {
+        self.open.set(true);
+        self.had_focus = false;
+        self.shown_at = Some(Instant::now());
+        self.present_until = Some(Instant::now() + Duration::from_millis(2000));
+    }
+
+    fn present(&self) {
+        self.window.present();
+        crate::win32::decorate();
+    }
+
+    fn hide(&mut self) {
+        self.open.set(false);
+        self.had_focus = false;
+        self.shown_at = None;
+        self.present_until = None;
+        self.query.set(String::new());
+        self.refresh();
+    }
+
+    fn active_changed(&mut self, active: bool) {
+        if active {
+            self.had_focus = true;
+        } else if self.had_focus
+            && self
+                .shown_at
+                .is_none_or(|shown| shown.elapsed() > Duration::from_millis(2000))
+        {
+            self.hide();
+        }
+    }
+
+    fn poll(&mut self) -> bool {
+        let mut present = false;
+        if self.hotkeys.as_ref().is_some_and(hotkey::Hotkey::pressed) {
+            if self.open.get_untracked() {
+                self.hide();
+            } else {
+                self.show();
+                present = true;
+            }
+        }
+        if let Some(entries) = self.index.poll() {
+            self.entries = entries;
+            self.has_entries.set(!self.entries.is_empty());
+            self.refresh();
+        }
+        if !self.index.loading() {
+            self.loading.set(false);
+        }
+        let now = Instant::now();
+        let present = present
+            || (self.open.get_untracked() && self.present_until.is_some_and(|until| until > now));
+        if self.present_until.is_some_and(|until| until <= now) {
+            self.present_until = None;
+        }
+        present
+    }
+
+    fn activate(&mut self) -> Option<AsyncActivation> {
+        let index = self.selected_index()?;
+        let hit = self.hits.get_untracked().get(index)?.clone();
+        match hit.action {
             Action::App(entry) => {
                 let id = entry.id();
-                let outcome = entry.launch();
-                if outcome.is_ok() {
-                    self.frecency.record(&id, now());
-                    if let Err(err) = self.frecency.save() {
-                        warn!("cannot save usage: {err:#}");
+                match entry.launch() {
+                    Ok(()) => {
+                        self.frecency.record(&id, now());
+                        if let Err(err) = self.frecency.save() {
+                            warn!("cannot save usage: {err:#}");
+                        }
+                        self.hide();
                     }
+                    Err(err) => warn!("failed to launch {}: {err:#}", hit.title),
                 }
-                outcome
+                None
             }
-            Action::Copy(text) => {
-                ctx.copy_text(text);
-                Ok(())
-            }
-            Action::OpenUrl(url) => {
-                open::that_detached(&url).map_err(|err| anyhow::anyhow!("open {url}: {err}"))
-            }
+            Action::Copy(text) => Some(AsyncActivation::Copy(text)),
+            Action::OpenUrl(url) => Some(AsyncActivation::OpenUrl(url)),
             Action::System(SystemCommand::Quit) => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                return;
+                quit();
+                None
             }
             Action::System(SystemCommand::ReloadIndex) => {
                 self.index.reload();
-                Ok(())
+                self.loading.set(true);
+                self.hide();
+                None
             }
-            Action::System(command) => command.run(),
-        };
-        match outcome {
-            Ok(()) => self.dismiss(ctx),
-            Err(err) => warn!("failed to run {}: {err:#}", hit.title),
-        }
-    }
-
-    /// Centres the fixed-size window on the monitor it currently sits on.
-    fn center(&mut self, ctx: &egui::Context) {
-        let (Some(monitor), Some(outer)) = (
-            ctx.input(|i| i.viewport().monitor_size),
-            ctx.input(|i| i.viewport().outer_rect),
-        ) else {
-            return;
-        };
-        // egui reports the monitor size in physical pixels but window positions in points.
-        let monitor = monitor / ctx.pixels_per_point();
-        if monitor.x <= 0.0 || monitor.y <= 0.0 {
-            return;
-        }
-        // egui does not expose the monitor origin; assume monitors are laid out on a grid
-        // sized like the current one. Good enough for the common side-by-side setup.
-        let origin = egui::pos2(
-            (outer.min.x / monitor.x).floor() * monitor.x,
-            (outer.min.y / monitor.y).floor() * monitor.y,
-        );
-        let pos = origin
-            + egui::vec2(
-                (monitor.x - self.style.width) / 2.0,
-                (monitor.y - self.style.height) * 0.3,
-            );
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
-        self.centered = true;
-    }
-
-    fn handle_tray(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.tray.as_ref().and_then(tray::Tray::poll) else {
-            return;
-        };
-        match action {
-            tray::Action::Show => self.summon(ctx),
-            tray::Action::Settings => {
-                let opened = Config::path().and_then(|path| {
-                    open::that_detached(&path)
-                        .map_err(|err| anyhow::anyhow!("open {}: {err}", path.display()))
-                });
-                if let Err(err) = opened {
-                    warn!("cannot open settings: {err:#}");
+            Action::System(command) => {
+                match command.run() {
+                    Ok(()) => self.hide(),
+                    Err(err) => warn!("cannot run {}: {err:#}", hit.title),
                 }
+                None
             }
-            tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-        }
-    }
-
-    fn handle_keys(&mut self, ui: &egui::Ui) {
-        let (down, up, tab, enter) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::ArrowDown)
-                    || (i.modifiers.ctrl && i.key_pressed(egui::Key::J)),
-                i.key_pressed(egui::Key::ArrowUp)
-                    || (i.modifiers.ctrl && i.key_pressed(egui::Key::K)),
-                i.key_pressed(egui::Key::Tab),
-                i.key_pressed(egui::Key::Enter),
-            )
-        });
-
-        let count = self.hits.len();
-        if count > 0 && down {
-            self.selected = (self.selected + 1) % count;
-            self.scroll_selected = true;
-        }
-        if count > 0 && up {
-            self.selected = (self.selected + count - 1) % count;
-            self.scroll_selected = true;
-        }
-        if tab {
-            if let Some(hit) = self.hits.get(self.selected) {
-                // Only app names are worth completing; plugin rows are already whole queries.
-                if matches!(hit.action, Action::App(_)) {
-                    self.query = hit.title.clone();
-                    self.focus_input = true;
-                    self.refresh();
-                }
-            }
-        }
-        if enter && !self.query.trim().is_empty() {
-            self.execute(ui.ctx());
         }
     }
 }
 
-impl eframe::App for Blink {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ctx.request_repaint_after(Duration::from_millis(100));
-
-        if let Some(entries) = self.index.poll() {
-            self.entries = entries;
-            self.refresh();
-        }
-
-        if self.hotkeys.as_ref().is_some_and(hotkey::Hotkey::pressed) {
-            if self.visible {
-                self.dismiss(ctx);
-            } else {
-                self.summon(ctx);
+fn activate(backend: Rc<RefCell<Backend>>) {
+    let Some(action) = backend.borrow_mut().activate() else {
+        return;
+    };
+    let task_backend = backend.clone();
+    spawn_local(async move {
+        match action {
+            AsyncActivation::Copy(text) => {
+                if let Err(err) = set_clipboard_text(&text).await {
+                    warn!("cannot copy calculator result: {err}");
+                }
+            }
+            AsyncActivation::OpenUrl(url) => {
+                if let Err(err) = launch_url(&url).await {
+                    warn!("cannot open {url}: {err}");
+                }
             }
         }
-        self.handle_tray(ctx);
-    }
+        task_backend.borrow_mut().hide();
+    });
+}
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.dismiss(ui.ctx());
-            return;
-        }
-        if !self.centered {
-            self.center(ui.ctx());
-        }
-        self.handle_keys(ui);
+fn content(
+    backend: Rc<RefCell<Backend>>,
+    vm: ViewModel,
+    input_ref: NodeRef,
+) -> impl View {
+    let query = vm.query;
+    let hits = vm.hits;
+    let selected = vm.selected;
+    let loading = vm.loading;
+    let has_entries = vm.has_entries;
 
-        let placeholder = if self.index.loading() {
-            "Indexing applications..."
-        } else if self.entries.is_empty() {
-            "No applications found"
+    let on_input = {
+        let backend = backend.clone();
+        move |_| backend.borrow_mut().set_query(query.get())
+    };
+    let on_down = {
+        let backend = backend.clone();
+        move || backend.borrow_mut().move_selection(1)
+    };
+    let on_up = {
+        let backend = backend.clone();
+        move || backend.borrow_mut().move_up()
+    };
+    let on_enter = {
+        let backend = backend.clone();
+        move || activate(backend.clone())
+    };
+    let on_tab = {
+        let backend = backend.clone();
+        move || backend.borrow_mut().autocomplete()
+    };
+    let on_escape = {
+        let backend = backend.clone();
+        move || backend.borrow_mut().hide()
+    };
+
+    let search = SearchInput::new()
+        .bind(query)
+        .placeholder("Search apps, type = for math, g to search the web")
+        .a11y_label("Search applications")
+        .node_ref(input_ref)
+        .on_input(on_input)
+        .on_key(Key::Down, on_down)
+        .on_key(Key::Up, on_up)
+        .on_key(Key::Enter, on_enter)
+        .on_key(Key::Tab, on_tab)
+        .on_key(Key::Escape, on_escape);
+
+    let list_backend = backend.clone();
+    let list = List::new(
+        move || hits.get(),
+        |hit: &Hit| hit.key(),
+        move |hit: Hit| ui::result_row(hit.title, hit.detail),
+    )
+    .selected(selected)
+    .selection_mode(SelectionMode::Single)
+    .estimated_row_height(52.0)
+    .a11y_label("Applications")
+    .grow(1.0)
+    .on_activate(move |_| activate(list_backend.clone()));
+
+    let message = Text::new(move || {
+        if loading.get() {
+            "Indexing applications...".to_owned()
+        } else if !has_entries.get() {
+            "No applications found".to_owned()
         } else {
-            "No matches"
-        };
-        let mut clicked = None;
-        let mut edited = false;
+            "No matches".to_owned()
+        }
+    })
+    .text_style(TextStyle::Body)
+    .hidden(move || !hits.get().is_empty());
 
-        ui::shell(ui, &self.style, |ui| {
-            let search = ui::search(ui, &self.style, &mut self.query);
-            if self.focus_input {
-                search.request_focus();
-                self.focus_input = false;
+    let footer = Text::new("Enter open    Tab complete    Esc hide").text_style(TextStyle::Caption);
+
+    Column::new()
+        .grow(1.0)
+        .padding(16.0)
+        .gap(8.0)
+        .children((search, message, list, footer))
+}
+
+fn window(config: Config) -> Window {
+    let open = signal(false);
+    let window_ref = node_ref();
+    let input_ref = node_ref();
+    let size = Size::new(config.theme.width, config.theme.height);
+    let backend = Rc::new(RefCell::new(Backend::new(config, open, window_ref)));
+    let vm = backend.borrow().view_model();
+    let selection_hits = vm.hits;
+    let selection = vm.selected;
+    effect(move || {
+        let hits = selection_hits.get();
+        let selected = selection.get();
+        if hits.is_empty() {
+            if !selected.is_empty() {
+                selection.set(Vec::new());
             }
-            edited = search.changed();
-            ui.add_space(6.0);
-            ui.separator();
-
-            let list_height = (ui.available_height() - 28.0).max(60.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), list_height),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if self.hits.is_empty() {
-                                ui.add_space(48.0);
-                                ui.vertical_centered(|ui| ui::hint(ui, &self.style, placeholder));
-                            }
-                            for (i, hit) in self.hits.iter().enumerate() {
-                                let response = ui::row(
-                                    ui,
-                                    &self.style,
-                                    &hit.title,
-                                    &hit.detail,
-                                    i == self.selected,
-                                    self.scroll_selected && i == self.selected,
-                                );
-                                if response.clicked() {
-                                    clicked = Some(i);
-                                }
-                            }
-                            self.scroll_selected = false;
-                        });
-                },
-            );
-            ui::hint(
-                ui,
-                &self.style,
-                "Arrows / Ctrl+J K  navigate    Enter  open    Tab  complete    Esc  hide",
-            );
-        });
-
-        if let Some(i) = clicked {
-            self.selected = i;
-            self.execute(ui.ctx());
-            return;
+        } else if !hits
+            .iter()
+            .any(|hit| selected.iter().any(|key| key == &hit.key()))
+        {
+            selection.set(vec![hits[0].key()]);
         }
-        if edited {
-            self.refresh();
-        }
+    });
 
-        if self.visible {
-            match ui.input(|i| i.viewport().focused) {
-                Some(true) => self.had_focus = true,
-                Some(false) if self.had_focus => self.dismiss(ui.ctx()),
-                _ => {}
+    let show_backend = backend.clone();
+    let tray = TrayIcon::new("Blink")
+        .tooltip("Blink")
+        .icon(AppIcon::bytes(
+            include_bytes!("../assets/blink.png").as_slice(),
+        ))
+        .menu(Menu::new("").children((
+            MenuItem::new("Show Blink").on_select(move || {
+                show_backend.borrow_mut().show();
+                show_backend.borrow().present();
+            }),
+            MenuItem::new("Settings...").on_select(|| {
+                if let Ok(path) = Config::path() {
+                    if let Err(err) = open::that_detached(&path) {
+                        warn!("cannot open settings: {err}");
+                    }
+                }
+            }),
+            MenuSeparator,
+            MenuItem::new("Quit").role(MenuRole::Quit).on_select(quit),
+        )));
+    set_tray(tray);
+
+    let reopen_backend = backend.clone();
+    on_reopen(move |_| {
+        reopen_backend.borrow_mut().show();
+        reopen_backend.borrow().present();
+    });
+
+    let poll_backend = backend.clone();
+    spawn_local(async move {
+        loop {
+            sleep(Duration::from_millis(40)).await;
+            let present = poll_backend.borrow_mut().poll();
+            if present {
+                poll_backend.borrow().present();
             }
         }
+    });
 
-        if !self.visible && self.boot_hides > 0 {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.boot_hides -= 1;
-        }
-    }
+    let active_backend = backend.clone();
+    Window::new("")
+        .size(WindowSize::Fixed(size))
+        .bind(open)
+        .resizable(false)
+        .placement(Placement::Centred)
+        .node_ref(window_ref)
+        .on_open(move || input_ref.focus())
+        .on_active_changed(move |active| active_backend.borrow_mut().active_changed(active))
+        .content(move || content(backend.clone(), vm, input_ref))
+}
 
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        egui::Color32::TRANSPARENT.to_normalized_gamma_f32()
-    }
+pub fn run(config: Config) {
+    App::new()
+        .id("dev.omnizs.blink")
+        .name("Blink")
+        .icon(AppIcon::bytes(
+            include_bytes!("../assets/blink.png").as_slice(),
+        ))
+        .single_instance()
+        .runs_without_windows()
+        .open(move || window(config))
+        .run();
 }
 
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|duration| duration.as_secs())
         .unwrap_or_default()
 }
