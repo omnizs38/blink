@@ -1,18 +1,55 @@
 # Blink
 
-A fast, native, keyboard-first application launcher for Windows, Linux and macOS.
+A fast, native, keyboard-first application launcher for Windows.
 
-Built in Rust with `egui` — no Electron, no web view, no background telemetry.
+Built in Rust on WinUI 3 — no Electron, no web view, no background telemetry.
 
 ## Status
 
-Early development. See the pull requests for the roadmap:
+Early development, on the `feat/winui3-glass` branch. Blink currently builds
+only on Windows; other platforms fail at compile time.
 
-1. Project scaffolding & CI
-2. Global hotkey, system tray & frameless window
-3. OS application indexer & fuzzy search
-4. Built-in calculator & web search fallbacks
-5. TOML configuration & frecency ranking
+## Usage
+
+Blink runs in the background. Press `Alt+Space` anywhere to toggle the
+launcher, `Esc` or click elsewhere to hide it.
+
+- Type to fuzzy-search installed applications; `Enter` opens the selected one.
+- `= 24 * 15` evaluates maths and copies the result.
+- `g rust trait objects` (also `ddg`, `gh`) searches the web.
+- `lock`, `sleep`, `restart`, `reload index`, `quit` are built-in commands.
+
+## Configuration
+
+On first run Blink writes `config.toml` to `%APPDATA%\blink\config`.
+
+```toml
+hotkey = "Alt+Space"
+paths = ["D:/Portable Apps"]      # extra files or directories to index
+
+[theme]
+background = "#16161a"            # #rrggbb or #rrggbbaa
+text = "#e8e8ec"
+muted = "#7e7e8a"
+selection = "#2c2e38"
+width = 640.0
+height = 420.0
+radius = 14
+font_size = 22.0
+
+[web]
+default = "ddg"
+[web.prefixes]
+g = "https://www.google.com/search?q={query}"
+ddg = "https://duckduckgo.com/?q={query}"
+gh = "https://github.com/search?q={query}"
+```
+
+Invalid values fall back to the defaults; a malformed file is reported and the
+built-in defaults are used for that run. Restart Blink after editing.
+
+Launch history is stored next to it in `state.toml` and used to rank frequently
+and recently used apps higher.
 
 ## Development
 
@@ -23,12 +60,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Linux builds need the GUI development headers:
-
-```sh
-sudo apt-get install libgtk-3-dev libxkbcommon-dev libayatana-appindicator3-dev
-```
-
 ## License
 
-Apache-2.0
+Apache-2.0. The bundled Inter font is licensed under the terms in
+`assets/INTER-LICENSE.txt`.
