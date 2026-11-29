@@ -269,11 +269,7 @@ fn activate(backend: Rc<RefCell<Backend>>) {
     });
 }
 
-fn content(
-    backend: Rc<RefCell<Backend>>,
-    vm: ViewModel,
-    input_ref: NodeRef,
-) -> impl View {
+fn content(backend: Rc<RefCell<Backend>>, vm: ViewModel, input_ref: NodeRef) -> impl View {
     let query = vm.query;
     let hits = vm.hits;
     let selected = vm.selected;
