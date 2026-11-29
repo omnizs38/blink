@@ -1,8 +1,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
-#[cfg(not(windows))]
-compile_error!("Blink is a Windows/WinUI 3 application");
+#[cfg(not(any(windows, target_os = "macos")))]
+compile_error!("Blink supports Windows (WinUI 3) and macOS (AppKit) only");
 
 mod action;
 mod app;
@@ -12,6 +12,7 @@ mod indexer;
 mod plugins;
 mod search;
 mod ui;
+#[cfg(windows)]
 mod win32;
 
 use anyhow::Result;

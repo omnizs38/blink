@@ -154,6 +154,7 @@ impl Backend {
 
     fn present(&self) {
         self.window.present();
+        #[cfg(windows)]
         crate::win32::decorate();
     }
 
@@ -342,6 +343,11 @@ fn content(
     .hidden(move || !hits.get().is_empty());
 
     let footer = Text::new("Enter open    Tab complete    Esc hide").text_style(TextStyle::Caption);
+
+    // On macOS 26 a header is the title bar's Liquid Glass, with the list scrolling under it.
+    let search = Container::new()
+        .header(cfg!(target_os = "macos"))
+        .child(search);
 
     Column::new()
         .grow(1.0)
