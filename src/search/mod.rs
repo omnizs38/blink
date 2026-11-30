@@ -92,7 +92,8 @@ impl Index {
         let spawned = thread::Builder::new()
             .name("indexer".into())
             .spawn(move || loop {
-                let entries = indexer::discover(&extra);
+                let mut entries = indexer::discover(&extra);
+                entries.extend(indexer::documents());
                 tracing::info!(count = entries.len(), "application index refreshed");
                 if updates.send(entries).is_err() {
                     break;

@@ -4,6 +4,9 @@ pub mod calc;
 pub mod system;
 pub mod web;
 
+use fuzzy_matcher::skim::SkimMatcherV2;
+use fuzzy_matcher::FuzzyMatcher;
+
 use crate::action::Action;
 use crate::search::Hit;
 
@@ -28,6 +31,24 @@ pub fn hits(query: &str, engines: &web::Engines) -> Vec<Hit> {
             score: 0.0,
             action: Action::System(command),
         });
+    }
+
+    if let Some(filter) = query.trim().strip_prefix('>') {
+        let matcher = SkimMatcherV2::default().smart_case();
+        let filter = filter.trim();
+        hits.extend(
+            system::SystemCommand::ALL
+                .into_iter()
+                .filter(|command| {
+                    filter.is_empty() || matcher.fuzzy_match(command.label(), filter).is_some()
+                })
+                .map(|command| Hit {
+                    title: command.label().to_owned(),
+                    detail: "Command palette".to_owned(),
+                    score: 0.0,
+                    action: Action::System(command),
+                }),
+        );
     }
 
     if let Some((title, url)) = engines.find(query) {
@@ -78,6 +99,18 @@ mod tests {
             Action::System(system::SystemCommand::Lock)
         ));
         assert!(hits("lockdown", &engines).is_empty());
+    }
+
+    #[test]
+    fn chevron_opens_the_command_palette() {
+        let engines = web::Engines::default();
+        assert_eq!(hits(">", &engines).len(), system::SystemCommand::ALL.len());
+        let found = hits("> lock", &engines);
+        assert_eq!(found.len(), 1);
+        assert!(matches!(
+            found[0].action,
+            Action::System(system::SystemCommand::Lock)
+        ));
     }
 
     #[test]

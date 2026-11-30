@@ -9,16 +9,27 @@ pub enum SystemCommand {
     Sleep,
     Restart,
     ReloadIndex,
+    OpenSettings,
     Quit,
 }
 
 impl SystemCommand {
+    pub const ALL: [Self; 6] = [
+        Self::Lock,
+        Self::Sleep,
+        Self::Restart,
+        Self::ReloadIndex,
+        Self::OpenSettings,
+        Self::Quit,
+    ];
+
     pub fn parse(query: &str) -> Option<Self> {
         match query.trim().to_ascii_lowercase().as_str() {
             "lock" => Some(Self::Lock),
             "sleep" | "suspend" => Some(Self::Sleep),
             "restart" | "reboot" => Some(Self::Restart),
             "reload index" | "reload" => Some(Self::ReloadIndex),
+            "settings" => Some(Self::OpenSettings),
             "quit" | "exit" => Some(Self::Quit),
             _ => None,
         }
@@ -30,6 +41,7 @@ impl SystemCommand {
             Self::Sleep => "Sleep",
             Self::Restart => "Restart computer",
             Self::ReloadIndex => "Reload application index",
+            Self::OpenSettings => "Open settings",
             Self::Quit => "Quit Blink",
         }
     }
@@ -37,6 +49,7 @@ impl SystemCommand {
     pub fn run(self) -> Result<()> {
         match self {
             Self::ReloadIndex | Self::Quit => Ok(()), // handled by the launcher itself
+            Self::OpenSettings => Ok(open::that_detached(crate::config::Config::path()?)?),
             Self::Lock => lock(),
             Self::Sleep => sleep(),
             Self::Restart => restart(),

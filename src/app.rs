@@ -84,13 +84,20 @@ impl Backend {
 
     fn refresh(&mut self) {
         let query = self.query.get_untracked();
-        let apps = search::rank(&self.entries, &query, &self.frecency, now());
+        let palette = query.trim_start().starts_with('>');
+        let apps = if palette {
+            Vec::new()
+        } else {
+            search::rank(&self.entries, &query, &self.frecency, now())
+        };
         let mut hits = crate::plugins::hits(&query, &self.engines);
-        if apps.is_empty() && hits.is_empty() {
+        if apps.is_empty() && hits.is_empty() && !palette {
             hits.extend(crate::plugins::fallback(&query, &self.engines));
         }
         hits.extend(apps);
-        hits.truncate(MAX_RESULTS);
+        if !palette {
+            hits.truncate(MAX_RESULTS);
+        }
         tracing::debug!(hits = hits.len(), query = %query, "results refreshed");
         self.selected.set(Vec::new());
         self.hits.set(hits);
@@ -300,7 +307,7 @@ fn content(backend: Rc<RefCell<Backend>>, vm: ViewModel, input_ref: NodeRef) -> 
 
     let search = SearchInput::new()
         .bind(query)
-        .placeholder("Search apps, type = for math, g to search the web")
+        .placeholder("Search apps and files, > for commands, = for math, g to search the web")
         .a11y_label("Search applications")
         .node_ref(input_ref)
         .on_input(on_input)
@@ -314,11 +321,17 @@ fn content(backend: Rc<RefCell<Backend>>, vm: ViewModel, input_ref: NodeRef) -> 
     let list = List::new(
         move || hits.get(),
         |hit: &Hit| hit.key(),
-        move |hit: Hit| ui::result_row(hit.title, hit.detail),
+        move |hit: Hit| {
+            let file = match &hit.action {
+                Action::App(entry) => Some(entry.path.clone()),
+                _ => None,
+            };
+            ui::result_row(hit.title, hit.detail, file)
+        },
     )
     .selected(selected)
     .selection_mode(SelectionMode::Single)
-    .estimated_row_height(40.0)
+    .estimated_row_height(44.0)
     .a11y_label("Applications")
     .grow(1.0)
     .on_activate(move |_| activate(list_backend.clone()));

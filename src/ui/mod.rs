@@ -1,5 +1,7 @@
 //! Result rows. Everything else uses WinUI's own theme, fonts and Mica backdrop.
 
+use std::path::PathBuf;
+
 use mitsuami::prelude::*;
 
 const TAGLINES: [&str; 20] = [
@@ -33,16 +35,20 @@ pub fn tagline() -> &'static str {
     TAGLINES[nanos as usize % TAGLINES.len()]
 }
 
-pub fn result_row(title: String, detail: String) -> impl View {
-    Row::new()
+pub fn result_row(title: String, detail: String, file: Option<PathBuf>) -> impl View {
+    let mut row = Row::new()
         .padding_x(Spacing::Md)
-        .align(Align::Center)
-        .child(
-            Column::new().grow(1.0).children((
-                Text::new(title).text_style(TextStyle::Body),
-                Text::new(detail)
-                    .text_style(TextStyle::Caption)
-                    .max_lines(1),
-            )),
-        )
+        .gap(10.0)
+        .align(Align::Center);
+    if let Some(file) = file {
+        row = row.child(FileIcon::new(file).icon_size(32.0).thumbnail(true));
+    }
+    row.child(
+        Column::new().grow(1.0).children((
+            Text::new(title).text_style(TextStyle::Body),
+            Text::new(detail)
+                .text_style(TextStyle::Caption)
+                .max_lines(1),
+        )),
+    )
 }
