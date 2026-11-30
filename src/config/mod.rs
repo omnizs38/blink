@@ -15,6 +15,8 @@ pub struct Config {
     pub hotkey: String,
     /// Extra files or directories to index.
     pub paths: Vec<PathBuf>,
+    pub setup_complete: bool,
+    pub previews: Previews,
     pub theme: Theme,
     pub web: Engines,
 }
@@ -24,8 +26,28 @@ impl Default for Config {
         Self {
             hotkey: crate::hotkey::DEFAULT.to_owned(),
             paths: Vec::new(),
+            setup_complete: false,
+            previews: Previews::default(),
             theme: Theme::default(),
             web: Engines::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Previews {
+    /// Decode the selected image at full size without another keypress.
+    pub idle: bool,
+    /// Holding Space expands the selected image; a quick tap still types a space.
+    pub hold_space: bool,
+}
+
+impl Default for Previews {
+    fn default() -> Self {
+        Self {
+            idle: true,
+            hold_space: true,
         }
     }
 }
@@ -50,8 +72,8 @@ impl Default for Theme {
             text: "#e8e8ec".to_owned(),
             muted: "#7e7e8a".to_owned(),
             selection: "#2c2e38".to_owned(),
-            width: 640.0,
-            height: 420.0,
+            width: 840.0,
+            height: 520.0,
             radius: 14,
             font_size: 22.0,
         }
@@ -68,14 +90,24 @@ impl Config {
         let path = Self::path()?;
         if !path.exists() {
             let config = Self::default();
-            let text = toml::to_string_pretty(&config).context("serialise default config")?;
-            fs::create_dir_all(path.parent().unwrap_or(&path))
-                .context("create config directory")?;
-            fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
+            config.save()?;
             return Ok(config);
         }
         let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("parse {}", path.display()))
+        let mut config: Self =
+            toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+        if config.theme.width == 640.0 && config.theme.height == 420.0 {
+            config.theme.width = 840.0;
+            config.theme.height = 520.0;
+        }
+        Ok(config)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = Self::path()?;
+        fs::create_dir_all(path.parent().unwrap_or(&path)).context("create config directory")?;
+        let text = toml::to_string_pretty(self).context("serialise config")?;
+        fs::write(&path, text).with_context(|| format!("write {}", path.display()))
     }
 }
 
@@ -178,7 +210,7 @@ mod tests {
     fn partial_config_keeps_defaults() {
         let config: Config = toml::from_str("hotkey = \"Ctrl+Space\"").unwrap();
         assert_eq!(config.hotkey, "Ctrl+Space");
-        assert_eq!(config.theme.width, 640.0);
+        assert_eq!(config.theme.width, 840.0);
         assert_eq!(config.web.default, "ddg");
     }
 

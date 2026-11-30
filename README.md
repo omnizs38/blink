@@ -12,12 +12,16 @@ only on Windows; other platforms fail at compile time.
 ## Usage
 
 Blink runs in the background. Press `Alt+Space` anywhere to toggle the
-launcher, `Esc` or click elsewhere to hide it.
+launcher, `Esc` or click elsewhere to hide it. A first-run setup chooses your
+hotkey and preview preferences; change them later from **Settings**, the tray
+menu, or the `settings` command.
 
 - Type to fuzzy-search installed applications; `Enter` opens the selected one.
+- Images show a full-quality preview automatically. Hold `Space` to expand it
+  smoothly and release to collapse it; a quick tap still types a space.
 - `= 24 * 15` evaluates maths and copies the result.
 - `g rust trait objects` (also `ddg`, `gh`) searches the web.
-- `lock`, `sleep`, `restart`, `reload index`, `quit` are built-in commands.
+- `lock`, `sleep`, `restart`, `reload index`, `settings`, `quit` are built-in commands.
 
 ## Configuration
 
@@ -26,6 +30,11 @@ On first run Blink writes `config.toml` to `%APPDATA%\blink\config`.
 ```toml
 hotkey = "Alt+Space"
 paths = ["D:/Portable Apps"]      # extra files or directories to index
+setup_complete = true
+
+[previews]
+idle = true                       # full-quality preview without another key
+hold_space = true                 # hold Space to expand, release to collapse
 
 [theme]
 background = "#16161a"            # #rrggbb or #rrggbbaa

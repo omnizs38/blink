@@ -48,8 +48,7 @@ impl SystemCommand {
 
     pub fn run(self) -> Result<()> {
         match self {
-            Self::ReloadIndex | Self::Quit => Ok(()), // handled by the launcher itself
-            Self::OpenSettings => Ok(open::that_detached(crate::config::Config::path()?)?),
+            Self::ReloadIndex | Self::OpenSettings | Self::Quit => Ok(()), // handled by the launcher itself
             Self::Lock => lock(),
             Self::Sleep => sleep(),
             Self::Restart => restart(),
