@@ -14,6 +14,8 @@ use crate::plugins::web::Engines;
 use crate::search::{self, Hit};
 use crate::ui;
 
+const MAX_RESULTS: usize = 5;
+
 #[derive(Clone, Copy)]
 struct ViewModel {
     query: Signal<String>,
@@ -92,6 +94,7 @@ impl Backend {
             hits.extend(crate::plugins::fallback(&query, &self.engines));
         }
         hits.extend(apps);
+        hits.truncate(MAX_RESULTS);
         tracing::debug!(hits = hits.len(), query = %query, "results refreshed");
         self.selected.set(Vec::new());
         self.hits.set(hits);
@@ -321,7 +324,7 @@ fn content(backend: Rc<RefCell<Backend>>, vm: ViewModel, input_ref: NodeRef) -> 
     )
     .selected(selected)
     .selection_mode(SelectionMode::Single)
-    .estimated_row_height(52.0)
+    .estimated_row_height(40.0)
     .a11y_label("Applications")
     .grow(1.0)
     .on_activate(move |_| activate(list_backend.clone()));
