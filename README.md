@@ -51,9 +51,14 @@ built-in defaults are used for that run. Restart Blink after editing.
 Launch history is stored next to it in `state.toml` and used to rank frequently
 and recently used apps higher.
 
-## Development
+## Setup
+
+Requires Windows 10/11 or macOS (Liquid Glass look on macOS 26), and Rust 1.95 or newer
+([rustup](https://rustup.rs)).
 
 ```sh
+git clone https://github.com/omnizs38/blink.git
+cd blink
 cargo run
 cargo test
 cargo clippy --all-targets -- -D warnings

@@ -22,7 +22,6 @@ struct ViewModel {
     hits: Signal<Vec<Hit>>,
     selected: Signal<Vec<String>>,
     loading: Signal<bool>,
-    has_entries: Signal<bool>,
 }
 
 enum AsyncActivation {
@@ -35,7 +34,6 @@ struct Backend {
     hits: Signal<Vec<Hit>>,
     selected: Signal<Vec<String>>,
     loading: Signal<bool>,
-    has_entries: Signal<bool>,
     entries: Vec<AppEntry>,
     engines: Engines,
     frecency: Frecency,
@@ -62,7 +60,6 @@ impl Backend {
             hits: signal(Vec::new()),
             selected: signal(Vec::new()),
             loading: signal(true),
-            has_entries: signal(false),
             entries: Vec::new(),
             engines: config.web,
             frecency: Frecency::load(),
@@ -82,7 +79,6 @@ impl Backend {
             hits: self.hits,
             selected: self.selected,
             loading: self.loading,
-            has_entries: self.has_entries,
         }
     }
 
@@ -194,7 +190,6 @@ impl Backend {
         }
         if let Some(entries) = self.index.poll() {
             self.entries = entries;
-            self.has_entries.set(!self.entries.is_empty());
             self.refresh();
         }
         if !self.index.loading() {
@@ -277,7 +272,6 @@ fn content(backend: Rc<RefCell<Backend>>, vm: ViewModel, input_ref: NodeRef) -> 
     let hits = vm.hits;
     let selected = vm.selected;
     let loading = vm.loading;
-    let has_entries = vm.has_entries;
 
     let on_input = {
         let backend = backend.clone();
@@ -332,10 +326,8 @@ fn content(backend: Rc<RefCell<Backend>>, vm: ViewModel, input_ref: NodeRef) -> 
     let message = Text::new(move || {
         if loading.get() {
             "Indexing applications...".to_owned()
-        } else if !has_entries.get() {
-            "No applications found".to_owned()
         } else {
-            "No matches".to_owned()
+            ui::tagline().to_owned()
         }
     })
     .text_style(TextStyle::Body)
