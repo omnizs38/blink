@@ -31,3 +31,63 @@ jobs:
 
       - name: Test
         run: cargo test --all-targets
+
+  build:
+    name: build ${{ matrix.asset }}
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            asset: blink-windows-x64.exe
+            binary: blink.exe
+          - os: macos-latest
+            asset: blink-macos-arm64
+            binary: blink
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release
+        run: cargo build --release --locked
+
+      - name: Hash and rename
+        shell: pwsh
+        run: |
+          Copy-Item "target/release/${{ matrix.binary }}" "${{ matrix.asset }}"
+          $hash = (Get-FileHash -Algorithm SHA256 "${{ matrix.asset }}").Hash.ToLower()
+          "$hash  ${{ matrix.asset }}" | Out-File -Encoding ascii "${{ matrix.asset }}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            ${{ matrix.asset }}.sha256
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          tag="v${version}-build.${GITHUB_RUN_NUMBER}"
+          cat dist/*.sha256 > dist/SHA256SUMS.txt
+          gh release create "$tag" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Blink ${version} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Commit: ${GITHUB_SHA}"
